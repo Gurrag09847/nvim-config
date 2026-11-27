@@ -11,6 +11,9 @@ return {
         -- jump snippets, otherwise fall back to their normal indent behaviour.
         ["<Tab>"] = { "select_next", "snippet_forward", "fallback" },
         ["<S-Tab>"] = { "select_prev", "snippet_backward", "fallback" },
+        -- <CR> picks the highlighted suggestion, and is a plain newline when
+        -- the menu is closed
+        ["<CR>"] = { "accept", "fallback" },
       },
       completion = { documentation = { auto_show = false } },
       sources = { default = { "lsp", "path", "buffer" } },
