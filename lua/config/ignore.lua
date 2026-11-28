@@ -7,7 +7,13 @@
 --   dist/
 --   vendor/generated
 --
+--   # file types and globs (`*` = any characters, `?` = one character)
+--   *.png
+--   *.min.js
+--   testdata/*
+--
 -- One pattern per line, `#` starts a comment, trailing slashes are optional.
+-- A line without glob characters hides that folder (or file, e.g. `LICENSE`).
 -- The patterns are handed to Telescope as `file_ignore_patterns`.
 local M = {}
 
@@ -21,17 +27,77 @@ local function project_root(cwd)
   return cwd
 end
 
--- "assets" / "vendor/generated" -> `assets[\/]` / `vendor[\/]generated[\/]`
--- (Telescope matches these against full paths, which use `\` on Windows)
-local function to_pattern(entry)
+-- Escape Lua-pattern magic characters.
+local magic = {
+  ["^"] = true,
+  ["$"] = true,
+  ["("] = true,
+  [")"] = true,
+  ["%"] = true,
+  ["."] = true,
+  ["["] = true,
+  ["]"] = true,
+  ["+"] = true,
+  ["-"] = true,
+}
+
+-- `*.png` -> `.*%.png`, `app?.js` -> `app.%.js`; separators match both slashes
+-- (Telescope matches these against full paths, which use `\` on Windows).
+local function glob_to_pattern(glob)
+  local out = {}
+  for char in glob:gmatch "." do
+    if char == "*" then
+      out[#out + 1] = ".*"
+    elseif char == "?" then
+      out[#out + 1] = "."
+    elseif char == "/" or char == "\\" then
+      out[#out + 1] = "[\\/]"
+    elseif magic[char] then
+      out[#out + 1] = "%" .. char
+    else
+      out[#out + 1] = char
+    end
+  end
+  return table.concat(out)
+end
+
+-- "assets" / "vendor/generated" -> `assets` / `vendor[\/]generated`
+local function path_pattern(entry)
   local parts = {}
   for piece in entry:gmatch "[^/\\]+" do
-    parts[#parts + 1] = vim.pesc(piece)
+    parts[#parts + 1] = glob_to_pattern(piece)
   end
   if #parts == 0 then
     return nil
   end
-  return table.concat(parts, "[\\/]") .. "[\\/]"
+  return table.concat(parts, "[\\/]")
+end
+
+-- One line can produce several patterns (a plain name hides both a folder and
+-- a file with that name).
+local function to_patterns(entry)
+  local dir_only = entry:find "[/\\]$" ~= nil
+  local base = path_pattern((entry:gsub("[/\\]+$", "")))
+  if not base then
+    return {}
+  end
+
+  -- glob line: `*.png` stops at the end of the path, `dist/*` covers contents
+  if entry:find "[*?]" then
+    if dir_only then
+      return { base .. "[\\/]" }
+    elseif entry:match "[*?]$" then
+      return { base }
+    end
+    return { base .. "$" }
+  end
+
+  local patterns = { base .. "[\\/]" }
+  if not dir_only then
+    patterns[#patterns + 1] = "[\\/]" .. base .. "$"
+    patterns[#patterns + 1] = "^" .. base .. "$"
+  end
+  return patterns
 end
 
 function M.patterns()
@@ -44,10 +110,7 @@ function M.patterns()
     for _, line in ipairs(lines) do
       local entry = vim.trim(line)
       if entry ~= "" and not entry:match "^#" then
-        local pattern = to_pattern((entry:gsub("[\\/]+$", "")))
-        if pattern then
-          patterns[#patterns + 1] = pattern
-        end
+        vim.list_extend(patterns, to_patterns(entry))
       end
     end
   end
